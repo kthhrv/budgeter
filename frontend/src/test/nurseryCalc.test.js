@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     computeMonthSummary, effectiveForMonth, applyChildcareLinks,
     tfcSavingForMonth, TFC_QUARTERLY_CAP, ageBracketFor, ELLIS_DOB,
-    weekdayCountsFor, NON_FUNDED_DAYS,
+    weekdayCountsFor, NON_FUNDED_DAYS, feesFor,
 } from '../utils/nurseryCalc';
 
 const baseSettings = () => ({
@@ -381,5 +381,25 @@ describe('non-funded weeks and real invoices (Ellis, 30hr, full week)', () => {
         expect(c.standard).toEqual([1, 1, 1, 1, 1]);
         expect(c.bankHols).toEqual([1, 0, 0, 0, 0]);
         expect(c.funded[0]).toBe(4); // 10, 17, 24, 31 May
+    });
+});
+
+describe('fee sheet effective 1 Jan 2027', () => {
+    it('applies the new rates from January 2027 and keeps 2026 months on the old ones', () => {
+        expect(feesFor('2026-12').standard['2-3'].fullDay).toBe(79);
+        expect(feesFor('2027-01').standard['2-3'].fullDay).toBe(83);
+        expect(feesFor('2027-01').standard['0-2'].fullDay).toBe(96);
+        expect(feesFor('2027-01').foodConsumables.fullDay.food).toBe(10.85);
+        expect(feesFor('2027-01').fullWeekHourly).toBeCloseTo(7.45, 6);
+    });
+
+    it('January 2027 for Ellis (30hr, full week) on the new rates', () => {
+        // Funding: Mon/Tue 10h, Wed 2.8h. Chargeable hours at £372.50/50 = £7.45;
+        // food+consumables £12.35 per funded full day, pro rata on Wed.
+        //   Mon 4 × 12.35 + Tue 4 × 12.35 + Wed 4 × (7.2 × 7.45 + 0.28 × 12.35)
+        //   + Thu 4 × 74.50 + Fri 5 × 74.50 (1 Jan bank holiday still charged)
+        //   = £997.69
+        const s = computeMonthSummary(baseSettings(), new Date(2027, 0, 1));
+        expect(s.ellisInvoiced).toBeCloseTo(997.69, 2);
     });
 });

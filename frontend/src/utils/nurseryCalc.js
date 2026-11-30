@@ -3,21 +3,58 @@
 
 import { computeChildcare, termClubBills } from './childcareCalc';
 
-// ------------------------- Fee data (unchanged on the fee sheet effective 1 Sep 2026) -------------------------
+// ------------------------- Fee data -------------------------
 
-export const STANDARD_RATES = {
-    '0-2': { fullDay: 91.50, morning: 47.50, afternoon: 47.50, fullWeek: 356.00 },
-    '2-3': { fullDay: 79.00, morning: 45.50, afternoon: 45.50, fullWeek: 356.00 },
-    '3-5': { fullDay: 79.00, morning: 45.50, afternoon: 45.50, fullWeek: 356.00 },
-};
+// Busy Bees Tunbridge Wells fee sheets, oldest first. Each applies from its
+// `from` month (YYYY-MM) until the next one; `feesFor(monthKey)` picks the
+// right one, so past months keep the rates they were invoiced at. Add a new
+// entry when a new fee sheet arrives rather than editing an old one.
+//   (first): rates up to Dec 2026, as on the fee sheet effective 1 Sep 2026.
+//   2027-01: fee sheet effective 1 Jan 2027 — standard rates and food up,
+//            consumables unchanged.
+export const FEE_SHEETS = [
+    {
+        from: '2000-01',
+        standard: {
+            '0-2': { fullDay: 91.50, morning: 47.50, afternoon: 47.50, fullWeek: 356.00 },
+            '2-3': { fullDay: 79.00, morning: 45.50, afternoon: 45.50, fullWeek: 356.00 },
+            '3-5': { fullDay: 79.00, morning: 45.50, afternoon: 45.50, fullWeek: 356.00 },
+        },
+        foodConsumables: {
+            fullDay:   { food: 10.50, consumables: 1.50 },
+            morning:   { food:  6.80, consumables: 0.75 },
+            afternoon: { food:  3.70, consumables: 0.75 },
+        },
+    },
+    {
+        from: '2027-01',
+        standard: {
+            '0-2': { fullDay: 96.00, morning: 50.00, afternoon: 50.00, fullWeek: 372.50 },
+            '2-3': { fullDay: 83.00, morning: 48.00, afternoon: 48.00, fullWeek: 372.50 },
+            '3-5': { fullDay: 83.00, morning: 48.00, afternoon: 48.00, fullWeek: 372.50 },
+        },
+        foodConsumables: {
+            fullDay:   { food: 10.85, consumables: 1.50 },
+            morning:   { food:  7.05, consumables: 0.75 },
+            afternoon: { food:  3.80, consumables: 0.75 },
+        },
+    },
+];
 
-export const FULL_WEEK_HOURLY = 356 / 50; // £7.12 /hr
-
-export const FOOD_CONSUMABLES = {
-    fullDay:   { food: 10.50, consumables: 1.50 },
-    morning:   { food:  6.80, consumables: 0.75 },
-    afternoon: { food:  3.70, consumables: 0.75 },
-};
+/**
+ * Fees in force for `monthKey` (YYYY-MM): standard session rates by age
+ * bracket, food/consumables per session, and the full-week hourly rate (the
+ * full-week price over its 50 hours — £7.12 on 2026 rates, £7.45 from 2027).
+ */
+export function feesFor(monthKey) {
+    let sheet = FEE_SHEETS[0];
+    for (const s of FEE_SHEETS) if (s.from <= monthKey) sheet = s;
+    return {
+        standard: sheet.standard,
+        foodConsumables: sheet.foodConsumables,
+        fullWeekHourly: sheet.standard['2-3'].fullWeek / 50,
+    };
+}
 
 // Gaspard leaves nursery when his school-childcare model starts; from then his
 // costs are computed by childcareCalc.js and shown on the Childcare tab.
@@ -118,10 +155,10 @@ export function weekdayCountsFor(year, monthIdx) {
 
 export const sessionHours = (t) => t === 'fullDay' ? 10 : (t === 'morning' || t === 'afternoon') ? 5 : 0;
 
-export function sessionCost(type, ageBracket, fundedHours, fullWeekModel) {
+export function sessionCost(type, ageBracket, fundedHours, fullWeekModel, fees) {
     if (type === 'none') return { base: 0, fc: 0, total: 0 };
-    const rates = STANDARD_RATES[ageBracket];
-    const fc = FOOD_CONSUMABLES[type];
+    const rates = fees.standard[ageBracket];
+    const fc = fees.foodConsumables[type];
     const hrs = sessionHours(type);
     const stdPrice = rates[type];
 
@@ -130,7 +167,7 @@ export function sessionCost(type, ageBracket, fundedHours, fullWeekModel) {
     // Thu/Fri when the 30-hour entitlement is consumed on earlier weekdays).
     // Falling back to stdPrice on zero-funded days would overcount those days.
     const funded = Math.max(0, fundedHours || 0);
-    const hourly = fullWeekModel ? FULL_WEEK_HOURLY : stdPrice / hrs;
+    const hourly = fullWeekModel ? fees.fullWeekHourly : stdPrice / hrs;
     const nonFunded = hrs - funded;
     const frac = funded / hrs;
     const base = nonFunded * hourly;
@@ -172,10 +209,10 @@ export function allocateFunding(schedule, totalFunded) {
     return allocated;
 }
 
-export function weeklyStretched(schedule, ageBracket, scheme, fullWeekModel) {
+export function weeklyStretched(schedule, ageBracket, scheme, fullWeekModel, fees) {
     const totalFunded = scheme === '30hr' ? 22.8 : scheme === '15hr' ? 11.4 : 0;
     const allocated = allocateFunding(schedule, totalFunded);
-    const parts = schedule.map((t, i) => sessionCost(t, ageBracket, allocated[i], fullWeekModel));
+    const parts = schedule.map((t, i) => sessionCost(t, ageBracket, allocated[i], fullWeekModel, fees));
     return {
         daily:     parts.map(p => p.total),
         dailyNoFC: parts.map(p => p.base),
@@ -185,8 +222,8 @@ export function weeklyStretched(schedule, ageBracket, scheme, fullWeekModel) {
     };
 }
 
-export function weeklyStandard(schedule, ageBracket) {
-    const rates = STANDARD_RATES[ageBracket];
+export function weeklyStandard(schedule, ageBracket, fees) {
+    const rates = fees.standard[ageBracket];
     const daily = schedule.map(s => s === 'none' ? 0 : (s === 'fullDay' ? rates.fullDay : rates.morning));
     return { daily, total: daily.reduce((a, b) => a + b, 0) };
 }
@@ -315,12 +352,13 @@ function rawInvoicedForMonth(settings, monthKey) {
     const [y, m] = monthKey.split('-').map(Number);
     const year = y, monthIdx = m - 1;
     const eff = effectiveForMonth(settings, monthKey);
+    const fees = feesFor(monthKey);
     const weekdayCounts = weekdayCountsFor(year, monthIdx);
 
-    const ellisStretched   = weeklyStretched(eff.ellisSchedule,   eff.ellis.ageBracket,   eff.ellis.scheme,   eff.fullWeekModel);
-    const ellisStandard    = weeklyStandard (eff.ellisSchedule,   eff.ellis.ageBracket);
-    const gaspardStretched = weeklyStretched(eff.gaspardSchedule, eff.gaspard.ageBracket, eff.gaspard.scheme, eff.fullWeekModel);
-    const gaspardStandard  = weeklyStandard (eff.gaspardSchedule, eff.gaspard.ageBracket);
+    const ellisStretched   = weeklyStretched(eff.ellisSchedule,   eff.ellis.ageBracket,   eff.ellis.scheme,   eff.fullWeekModel, fees);
+    const ellisStandard    = weeklyStandard (eff.ellisSchedule,   eff.ellis.ageBracket, fees);
+    const gaspardStretched = weeklyStretched(eff.gaspardSchedule, eff.gaspard.ageBracket, eff.gaspard.scheme, eff.fullWeekModel, fees);
+    const gaspardStandard  = weeklyStandard (eff.gaspardSchedule, eff.gaspard.ageBracket, fees);
     const eSib = eff.ellis.siblingDiscount   ? 0.90 : 1.00;
     const gSib = eff.gaspard.siblingDiscount ? 0.90 : 1.00;
 
@@ -342,7 +380,7 @@ function rawInvoicedForMonth(settings, monthKey) {
         if (!a.date) continue;
         const [yy, mm] = a.date.split('-').map(Number);
         if (yy !== year || mm - 1 !== monthIdx) continue;
-        const rates = STANDARD_RATES[a.ageBracket];
+        const rates = fees.standard[a.ageBracket];
         const cost = a.type === 'fullDay' ? rates.fullDay : rates.morning;
         if (a.child === 'ellis')   ellisInvoiced   += cost * eSib;
         if (a.child === 'gaspard') gaspardInvoiced += cost * gSib;
@@ -419,16 +457,17 @@ export function computeMonthSummary(settings, date) {
     const monthLabel = date.toLocaleString('en-GB', { month: 'long', year: 'numeric' });
     const monthKey = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
     const eff = effectiveForMonth(settings, monthKey);
+    const fees = feesFor(monthKey);
 
     // Weekday occurrences (split into funded days, non-funded "standard" days
     // per NON_FUNDED_DAYS, and bank holidays) for the month.
     const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
     const weekdayCounts = weekdayCountsFor(year, monthIdx);
 
-    const ellisStretched   = weeklyStretched(eff.ellisSchedule,   eff.ellis.ageBracket,   eff.ellis.scheme,   eff.fullWeekModel);
-    const ellisStandard    = weeklyStandard (eff.ellisSchedule,   eff.ellis.ageBracket);
-    const gaspardStretched = weeklyStretched(eff.gaspardSchedule, eff.gaspard.ageBracket, eff.gaspard.scheme, eff.fullWeekModel);
-    const gaspardStandard  = weeklyStandard (eff.gaspardSchedule, eff.gaspard.ageBracket);
+    const ellisStretched   = weeklyStretched(eff.ellisSchedule,   eff.ellis.ageBracket,   eff.ellis.scheme,   eff.fullWeekModel, fees);
+    const ellisStandard    = weeklyStandard (eff.ellisSchedule,   eff.ellis.ageBracket, fees);
+    const gaspardStretched = weeklyStretched(eff.gaspardSchedule, eff.gaspard.ageBracket, eff.gaspard.scheme, eff.fullWeekModel, fees);
+    const gaspardStandard  = weeklyStandard (eff.gaspardSchedule, eff.gaspard.ageBracket, fees);
 
     const eSib = eff.ellis.siblingDiscount   ? 0.90 : 1.00;
     const gSib = eff.gaspard.siblingDiscount ? 0.90 : 1.00;
@@ -465,7 +504,7 @@ export function computeMonthSummary(settings, date) {
         const [yy, mm] = a.date.split('-').map(Number);
         return yy === year && (mm - 1) === monthIdx;
     }).map(a => {
-        const rates = STANDARD_RATES[a.ageBracket];
+        const rates = fees.standard[a.ageBracket];
         const cost = a.type === 'fullDay' ? rates.fullDay : rates.morning;
         const eGross = a.child === 'ellis'   ? cost : 0;
         const gGross = a.child === 'gaspard' ? cost : 0;
